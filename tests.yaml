@@ -1,0 +1,202 @@
+version: "0.1.0"
+
+fixtures:
+  core_profile:
+    transaction:
+      name: "Example transaction"
+    profile:
+      frames:
+        - function: "leaf_fn"
+          filename: "leaf.rb"
+          lineno: 12
+        - function: "root_fn"
+          abs_path: "/app/root.rb"
+          lineno: 3
+        - filename: "unknown.rb"
+      stacks:
+        - [0, 1]
+        - [2]
+      samples:
+        - stack_id: 0
+          elapsed_since_start_ns: 100
+        - stack_id: 1
+          elapsed_since_start_ns: 250
+
+  core_profile_speedscope:
+    $schema: "https://www.speedscope.app/file-format-schema.json"
+    shared:
+      frames:
+        - name: "leaf_fn"
+          file: "leaf.rb"
+          line: 12
+        - name: "root_fn"
+          file: "/app/root.rb"
+          line: 3
+        - name: "<unknown>"
+          file: "unknown.rb"
+    profiles:
+      - type: "sampled"
+        name: "Example transaction"
+        unit: "nanoseconds"
+        startValue: 0
+        endValue: 250
+        samples:
+          - [1, 0]
+          - [2]
+        weights:
+          - 150
+          - 150
+    name: "Example transaction"
+    activeProfileIndex: 0
+    exporter: "sentry-to-speedscope"
+
+  empty_profile:
+    profile:
+      frames: []
+      stacks: []
+      samples: []
+
+  empty_profile_speedscope:
+    $schema: "https://www.speedscope.app/file-format-schema.json"
+    shared:
+      frames: []
+    profiles:
+      - type: "sampled"
+        name: "profile"
+        unit: "nanoseconds"
+        startValue: 0
+        endValue: 0
+        samples: []
+        weights: []
+    name: "profile"
+    activeProfileIndex: 0
+    exporter: "sentry-to-speedscope"
+
+  single_sample_profile:
+    transaction:
+      name: "Single sample"
+    profile:
+      frames:
+        - function: "only_frame"
+      stacks:
+        - [0]
+      samples:
+        - stack_id: 0
+          elapsed_since_start_ns: 500
+
+  single_sample_speedscope:
+    $schema: "https://www.speedscope.app/file-format-schema.json"
+    shared:
+      frames:
+        - name: "only_frame"
+    profiles:
+      - type: "sampled"
+        name: "Single sample"
+        unit: "nanoseconds"
+        startValue: 0
+        endValue: 500
+        samples:
+          - [0]
+        weights:
+          - 1000000
+    name: "Single sample"
+    activeProfileIndex: 0
+    exporter: "sentry-to-speedscope"
+
+transform:
+  - name: "maps frames, reverses stacks, and derives weights"
+    input_fixture: core_profile
+    output_fixture: core_profile_speedscope
+
+  - name: "uses defaults for missing transaction name and empty samples"
+    input_fixture: empty_profile
+    output_fixture: empty_profile_speedscope
+
+  - name: "uses 1ms fallback weight for a single sample"
+    input_fixture: single_sample_profile
+    output_fixture: single_sample_speedscope
+
+cli:
+  - name: "default batch converts input to output"
+    argv: []
+    files:
+      input/example.profile.json:
+        fixture: core_profile
+    expect_files:
+      output/example.profile.speedscope.json:
+        fixture: core_profile_speedscope
+    expect_missing:
+      - output/example.speedscope.json
+    stdout_contains:
+      - "Written input/example.profile.json"
+      - "Done: converted 1, skipped 0"
+
+  - name: "default batch skips files whose output already exists"
+    argv: []
+    files:
+      input/example.profile.json:
+        fixture: core_profile
+      output/example.profile.speedscope.json:
+        fixture: core_profile_speedscope
+    expect_files:
+      output/example.profile.speedscope.json:
+        fixture: core_profile_speedscope
+    stdout_contains:
+      - "Skipping input/example.profile.json"
+      - "already exists"
+      - "Done: converted 0, skipped 1"
+
+  - name: "default batch ignores .speedscope.json files in input"
+    argv: []
+    files:
+      input/example.profile.json:
+        fixture: core_profile
+      input/already.speedscope.json:
+        json:
+          ignored: true
+    expect_files:
+      output/example.profile.speedscope.json:
+        fixture: core_profile_speedscope
+    expect_missing:
+      - output/already.speedscope.speedscope.json
+    stdout_contains:
+      - "Done: converted 1, skipped 0"
+
+  - name: "single input file writes to default output directory"
+    argv:
+      - "source/example.profile.json"
+    files:
+      source/example.profile.json:
+        fixture: single_sample_profile
+    expect_files:
+      output/example.profile.speedscope.json:
+        fixture: single_sample_speedscope
+    stdout_contains:
+      - "output/example.profile.speedscope.json"
+
+  - name: "single input file can write to an explicit output file"
+    argv:
+      - "work/example.profile.json"
+      - "custom/result.json"
+    files:
+      work/example.profile.json:
+        fixture: empty_profile
+    expect_files:
+      custom/result.json:
+        fixture: empty_profile_speedscope
+    stdout_contains:
+      - "custom/result.json"
+
+  - name: "directory mode recursively scans input and writes to chosen output dir"
+    argv:
+      - "src"
+      - "build"
+    files:
+      src/nested/example.profile.json:
+        fixture: core_profile
+    expect_files:
+      build/example.profile.speedscope.json:
+        fixture: core_profile_speedscope
+    stdout_contains:
+      - "build/example.profile.speedscope.json"
+      - "Done: converted 1, skipped 0"
